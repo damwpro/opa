@@ -82,6 +82,7 @@ NOV25_BDE_OPA/
 └── ingestion/
     ├── config.yaml
     └── historical/
+        └── check_s3_parquet_file.py
         └── historical_ingestion.py
 ```
 
