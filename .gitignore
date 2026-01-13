@@ -109,7 +109,10 @@ data/
 .cursorignore
 .cursorindexingignore
 
-# Misc
-*.pyc
-*.pyo
-*.pyd
+# Marimo
+marimo/_static/
+marimo/_lsp/
+__marimo__/
+
+# Temporary directory for historical ingestion
+ingestion/historical/tmp/

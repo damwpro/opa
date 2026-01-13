@@ -1,0 +1,20 @@
+binance:
+  base_url: "https://api.binance.com/api/v3/klines"
+  max_limit: 1000
+  timeout_seconds: 30
+
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+
+intervals:
+  - 1m
+  - 5m
+  - 1h
+  - 4h
+
+historical:
+  default_start_date: "2024-01-01"
+
+s3:
+  bronze_key_template: "bronze/symbol={symbol}/interval={interval}/year={year}/data.parquet"
