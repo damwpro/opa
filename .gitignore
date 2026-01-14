@@ -116,3 +116,7 @@ __marimo__/
 
 # Temporary directory for historical ingestion
 ingestion/historical/tmp/
+
+# MLFlow
+mlruns/
+mlflow.db
