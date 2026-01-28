@@ -214,3 +214,56 @@ Le script permet de :
 - visualiser les premières et dernières lignes
 - vérifier la plage temporelle (`open_time`)
 - vérifier le nombre total de bougies
+
+---
+
+# Tests d'entraînement de modèles de ML
+
+## Objectif
+
+Des tests d'entraînement de différents modèles de régression ont été réalisés afin de sélectionner le modèle de prédiction le plus performant à utiliser.
+
+---
+
+## Structure du dossier
+
+```
+NOV25_BDE_OPA/
+├── README.md
+├── .env
+├── requirements.txt
+└── ml/
+    └── test_model_training/
+```
+
+Le répertoire **ml/test_model_training** a été créé pour stocker les notebooks d'entraînement de modèles de Machine Learning.
+
+---
+
+## Lancement d'un notebook
+
+- Activer votre environnement virtuel
+- Mettre à jour les dépendances Python avec la commande :
+```bash
+pip install -r requirements.txt
+```
+- Lancer dans un terminal la commande suivante et Jupyter notebook doit se lancer dans le navigateur :
+```bash
+jupyter notebook
+```
+
+## Lancement de MLflow
+
+1. Ouvrez un terminal et activer votre environnement virtuel
+2. Mettre à jour les dépendances Python avec la commande :
+```bash
+pip install -r requirements.txt
+```
+3. Générer les runs MLflow<br>
+Lancer le notebook d'entrainement des modèles. Celui-ci exécute les expériences MLflow et génère les fichiers nécessaires (dossier mlruns/) pour la visualisation.
+4. Lancer l'interface MLflow<br>
+Important : se placer dans le dossier parent du dossier 'mlruns' et lancer la commande suivante :
+```bash
+mlflow ui
+```
+5. Une fois la commande lancée, l’URL d’accès à l’interface MLflow est affichée dans le terminal.
