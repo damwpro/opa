@@ -1,0 +1,28 @@
+binance:
+  base_url_api: "https://api.binance.com/api/v3/klines"
+  base_url_websocket: "wss://stream.binance.com:9443/stream"
+  max_limit: 1000
+  timeout_seconds: 30
+
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+
+intervals:
+  - 1m
+  - 5m
+  - 1h
+  - 4h
+
+historical:
+  default_start_date: "2024-01-01"
+
+s3:
+  bronze_key_template: "bronze/symbol={symbol}/interval={interval}/year={year}/data.parquet"
+
+ml:
+  interval: "5m"
+  window_size: 50
+  models:
+    BTCUSDT:
+      model_path: "ml/models/btc_5m_h30.pkl"
