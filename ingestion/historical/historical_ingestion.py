@@ -13,7 +13,12 @@ import boto3
 # Setup
 # =====================================================
 
-load_dotenv()
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
+CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
+ENV_PATH = os.path.join(BASE_DIR, ".env")
+
+load_dotenv(ENV_PATH)
 
 AWS_REGION = os.getenv("AWS_REGION")
 S3_BUCKET = os.getenv("S3_BUCKET_NAME")
@@ -25,10 +30,6 @@ s3 = boto3.client(
     region_name=AWS_REGION,
 )
 
-BASE_DIR = os.path.dirname(os.path.dirname(__file__))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
-
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = os.path.join(CURRENT_DIR, "tmp")
 os.makedirs(TMP_DIR, exist_ok=True)
 
@@ -145,7 +146,7 @@ async def process_symbol_interval(
 
         klines = await fetch_klines(
             client,
-            config["binance"]["base_url"],
+            config["binance"]["base_url_api"],
             config["binance"]["max_limit"],
             symbol,
             interval,
@@ -196,7 +197,7 @@ async def process_symbol_interval(
 
                 klines = await fetch_klines(
                     client,
-                    config["binance"]["base_url"],
+                    config["binance"]["base_url_api"],
                     config["binance"]["max_limit"],
                     symbol,
                     interval,
@@ -228,7 +229,7 @@ async def process_symbol_interval(
 
     klines = await fetch_klines(
         client,
-        config["binance"]["base_url"],
+        config["binance"]["base_url_api"],
         config["binance"]["max_limit"],
         symbol,
         interval,
