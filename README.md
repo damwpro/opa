@@ -1,4 +1,159 @@
 # nov25_bde_opa
+```bash
+NOV25_BDE_OPA/  
+├── README.md  
+├── docker-compose.yml  
+├── .dockerignore  
+├── .gitignore  
+│  
+├── airflow/  
+│   ├── Dockerfile  
+│   ├── requirements.txt  
+│   ├── dags/  
+│   │   ├── ingestion_historical_dag.py  
+│   │   ├── ingestion_websocket_dag.py  
+│   │   ├── spark_silver_dag.py  
+│   │   ├── spark_gold_dag.py  
+│   │   └── ml_training_dag.py  
+│   └── plugins/  
+│  
+├── api/  
+│   ├── Dockerfile  
+│   ├── requirements.txt  
+│   └── src/  
+│       ├── __init.py__.py  
+│       ├── inference.py  
+│       └── main.py  
+│  
+├── common/   
+│   ├── config/  
+│   │   └── config.yaml  
+│   └── utils/  
+│       ├── backfill_parquet_to_mongo.py  
+│       ├── check_s3_parquet_file.py  
+│       └── config.py  
+│  
+├── ingestion/  
+│   ├── historical/
+│   │   ├── Dockerfile
+│   │   ├── requirements.txt
+│   │   └── historical_ingestion.py
+│   └── streaming/
+│       ├── Dockerfile
+│       ├── requirements.txt
+│       └── streaming_ingestion.py
+│
+├── ml/
+│   ├── model_training_comparison/
+│   │   ├── classication_training_BTCUSD_5m_H30m_dtc_rfc.ipynb
+│   │   └── classication_training_BTCUSD_5m_H30m_dtc_rfc.py
+│   └── training/
+│       ├── Dockerfile
+│       ├── requirements.txt
+│       └── train_model.py
+│
+├── mlflow/
+│   ├── Dockerfile
+│   └── requirements.txt
+│
+├── spark/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   ├── silver/
+│   │   └── silver_build.py
+│   └── gold/
+│       └── gold_build.py
+│
+└── streamlit/
+    ├── Dockerfile
+    ├── requirements.txt
+    └── src/
+        └── app.py
+```
+
+A lancer à la racine du repo:
+
+pour builder l'api, mlflow et streaming ingestion en une commande:
+```bash
+docker compose build
+```
+pour démarrer l'api, mlflow et streaming ingestion en même temps (et builder si les images n'ont pas été créées):
+```bash
+docker compose up
+```
+
+- api (dans docker-compose.yaml):
+```bash
+docker compose build api
+```
+
+Il y a une dépendance entre le service api et mlflow, donc les 2 services démarreront si on lance:
+```bash
+docker compose up api
+```
+
+- historical_ingestion:
+```bash
+docker build -t opa-historical-ingestion:latest -f ingestion/historical/Dockerfile .
+```
+run sans paramètre:
+```bash
+docker run --rm --env-file .env opa-historical-ingestion:latest
+```
+run avec paramètres:
+```bash
+docker run --rm --env-file .env opa-historical-ingestion:latest --start-date 2025-01-01 --mode rebuild
+```
+
+- streaming_ingestion (dans docker-compose.yml):
+
+```bash
+docker compose build streaming-ingestion
+docker compose up streaming-ingestion
+```
+
+- jobs spark:
+
+```bash
+docker build -t opa-spark-jobs:latest -f spark/Dockerfile .
+docker run --rm --env-file .env opa-spark-jobs:latest spark/silver/silver_build.py
+docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
+```
+
+-ml/training :
+
+```bash
+docker build -t opa-ml-training:latest -f ml/training/Dockerfile .
+docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_opa_default opa-ml-training:latest
+```
+
+mlflow:
+
+```bash
+docker compose build mlflow
+docker compose up mlflow
+```
+
+## Résumé:
+
+- ### BUILD:
+```bash
+docker compose build
+docker build -t opa-historical-ingestion:latest -f ingestion/historical/Dockerfile .
+docker build -t opa-spark-jobs:latest -f spark/Dockerfile .
+docker build -t opa-ml-training:latest -f ml/training/Dockerfile .
+```
+
+- ### RUN:
+```bash
+docker compose up
+docker run --rm --env-file .env opa-historical-ingestion:latest
+docker run --rm --env-file .env opa-spark-jobs:latest spark/silver/silver_build.py
+docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
+docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_opa_default opa-ml-training:latest
+```
+
+
 
 ---
 

@@ -2,26 +2,13 @@ import asyncio
 import json
 import os
 from datetime import datetime, timezone
-
 import websockets
-import yaml
 from motor.motor_asyncio import AsyncIOMotorClient
-from dotenv import load_dotenv
+from common.utils.config import load_config
+
 
 # =========================================================
-# Paths & ENV
-# =========================================================
-
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
-
-CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
-ENV_PATH = os.path.join(BASE_DIR, ".env")
-
-load_dotenv(ENV_PATH)
-
-# =========================================================
-# MongoDB ENV
+# ENV
 # =========================================================
 
 MONGODB_URI = os.getenv("MONGODB_URI")
@@ -32,8 +19,7 @@ MONGODB_COLLECTION = os.getenv("MONGODB_COLLECTION")
 # Load config.yaml
 # =========================================================
 
-with open(CONFIG_PATH, "r") as f:
-    config = yaml.safe_load(f)
+config = load_config()
 
 SYMBOLS = [s.lower() for s in config["symbols"]]
 INTERVALS = config["intervals"]
@@ -106,7 +92,15 @@ async def stream_market_data():
                         "source": "websocket"
                     }
 
-                    await collection.insert_one(document)
+                    await collection.update_one(
+                        {
+                            "symbol": document["symbol"],
+                            "interval": document["interval"],
+                            "open_time": document["open_time"],
+                        },
+                        {"$set": document},
+                        upsert=True
+                    )
 
                     print(
                         f"[INSERTED] {document['symbol']} | "

@@ -1,0 +1,4 @@
+websockets==16.0
+motor==3.7.1
+pymongo==4.16.0
+PyYAML==6.0.3
