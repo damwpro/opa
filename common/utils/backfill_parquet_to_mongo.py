@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(
 )
 
 ENV_PATH = os.path.join(BASE_DIR, ".env")
-CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
+CONFIG_PATH = os.path.join(BASE_DIR, "common", "config", "config.yaml")
 
 load_dotenv(ENV_PATH)
 
@@ -34,7 +34,7 @@ S3_CONFIG = config["s3"]
 # =========================================================
 
 SYMBOL = "BTCUSDT"
-INTERVAL = "5m"
+INTERVAL = "1m"
 YEAR = "2026"
 
 S3_BUCKET = os.getenv("S3_BUCKET_NAME")

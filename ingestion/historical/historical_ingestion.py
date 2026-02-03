@@ -1,24 +1,17 @@
 import os
-import yaml
 import asyncio
 import argparse
 import httpx
 import pandas as pd
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
-from dotenv import load_dotenv
 import boto3
+from common.utils.config import load_config
+
 
 # =====================================================
 # Setup
 # =====================================================
-
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_DIR = os.path.dirname(os.path.dirname(CURRENT_DIR))
-CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
-ENV_PATH = os.path.join(BASE_DIR, ".env")
-
-load_dotenv(ENV_PATH)
 
 AWS_REGION = os.getenv("AWS_REGION")
 S3_BUCKET = os.getenv("S3_BUCKET_NAME")
@@ -30,7 +23,7 @@ s3 = boto3.client(
     region_name=AWS_REGION,
 )
 
-TMP_DIR = os.path.join(CURRENT_DIR, "tmp")
+TMP_DIR = os.getenv("TMP_DIR", "/tmp/historical_ingestion")
 os.makedirs(TMP_DIR, exist_ok=True)
 
 # =====================================================
@@ -39,11 +32,6 @@ os.makedirs(TMP_DIR, exist_ok=True)
 
 def to_ts(dt: datetime) -> int:
     return int(dt.timestamp() * 1000)
-
-
-def load_config() -> dict:
-    with open(CONFIG_PATH, "r") as f:
-        return yaml.safe_load(f)
 
 
 def s3_key(config, symbol, interval, year):
@@ -83,8 +71,21 @@ def klines_to_df(klines: List[list]) -> pd.DataFrame:
         ]
     )
 
-    df["open_time"] = pd.to_datetime(df["open_time"], unit="ms", utc=True)
-    df["close_time"] = pd.to_datetime(df["close_time"], unit="ms", utc=True)
+    # =====================================================
+    # IMPORTANT : forcer TIMESTAMP en millisecondes pour Spark
+    # =====================================================
+
+    df["open_time"] = (
+        pd.to_datetime(df["open_time"], unit="ms", utc=True)
+        .dt.tz_convert(None)
+        .astype("datetime64[ms]")
+    )
+
+    df["close_time"] = (
+        pd.to_datetime(df["close_time"], unit="ms", utc=True)
+        .dt.tz_convert(None)
+        .astype("datetime64[ms]")
+    )
 
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = df[col].astype(float)
@@ -296,7 +297,6 @@ async def main():
     start_run = datetime.now(timezone.utc)
     print(f"[PIPELINE START] {start_run.isoformat()}")
     print(f"[CONFIG] mode={args.mode} | start_date={start_date.date()}")
-
 
     async with httpx.AsyncClient(
         timeout=config["binance"]["timeout_seconds"]

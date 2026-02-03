@@ -1,0 +1,10 @@
+fastapi==0.128.0
+uvicorn==0.40.0
+pandas==2.3.3
+mlflow==3.8.1
+scikit-learn==1.8.0
+PyYAML==6.0.3
+boto3==1.42.25
+cloudpickle==3.1.2
+pymongo==4.16.0
+ta==0.11.0

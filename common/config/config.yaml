@@ -1,0 +1,53 @@
+binance:
+  base_url_api: "https://api.binance.com/api/v3/klines"
+  base_url_websocket: "wss://stream.binance.com:9443/stream"
+  max_limit: 1000
+  timeout_seconds: 30
+
+symbols:
+  - BTCUSDT
+  - ETHUSDT
+
+intervals:
+  - 1m
+  - 5m
+  - 15m
+  - 30m
+
+historical:
+  default_start_date: "2024-01-01"
+
+s3:
+  bronze_key_template: "market_data/bronze/symbol={symbol}/interval={interval}/year={year}/data.parquet"
+  silver_key_template: "market_data/silver/symbol={symbol}/interval={interval}"
+  gold_key_template: "market_data/gold/symbol={symbol}/interval={interval}"
+
+ml:
+  interval: "5m"
+  window_size: 50
+  horizon: 6
+  buy_threshold: 0.004
+  sell_threshold: -0.004
+
+  models:
+    default:
+      model_type: "DecisionTreeClassifier"
+      class_weight:
+        BUY: 4
+        HOLD: 1
+        SELL: 4
+    BTCUSDT:
+      model_type: "DecisionTreeClassifier"
+      class_weight:
+        BUY: 4
+        HOLD: 1
+        SELL: 4
+
+mlflow:
+  tracking_uri: "http://mlflow:5000"
+  experiment_name: "OPA"
+
+api:
+  title: "OPA API"
+  version: "1.0.0"
+

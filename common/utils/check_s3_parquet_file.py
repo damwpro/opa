@@ -1,7 +1,7 @@
 import pandas as pd
 
 # Chemin vers le fichier parquet local téléchargé depuis S3
-PARQUET_PATH = "C:\\Users\\XXXX\\Documents\\project-opa\\data.parquet"
+PARQUET_PATH = "C:\\Users\\Dam\\Documents\\IT\\02_Formation\\Datascientest\\00_Projet\\tests\\part-00000-68c73ea7-e002-4121-8ad3-4617a1c17b13-c000.snappy.parquet"
 
 # Lecture du fichier
 df = pd.read_parquet(PARQUET_PATH)
