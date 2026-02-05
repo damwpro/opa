@@ -17,14 +17,17 @@ NOV25_BDE_OPA/
 │   │   └── ml_training_dag.py  
 │   └── plugins/  
 │  
-├── api/  
+├── api/
+│   ├── __init.py__
 │   ├── Dockerfile  
 │   ├── requirements.txt  
-│   └── src/  
-│       ├── __init.py__.py  
-│       ├── inference.py  
-│       └── main.py  
-│  
+│   ├── src/  
+│   │   ├── __init.py__.py  
+│   │   ├── inference.py  
+│   │   └── main.py  
+│   └── tests/
+│       └── test_market_data.psy  
+│
 ├── common/   
 │   ├── config/  
 │   │   └── config.yaml  
@@ -154,8 +157,39 @@ docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_
 ```
 
 
+## Variables d'environnement (.env)
 
----
+Créez un fichier '.env' à la racine du projet NOV25_BDE_OPA qui contiendra tous les secrets personnels utilisés dans le projet.
+Ce fichier est déjà dans le gitignore, il sera automatiquement ignoré par Git.
+
+
+```env
+# =========================
+# AWS / S3
+# =========================
+
+AWS_ACCESS_KEY_ID=XXXXXXXX
+AWS_SECRET_ACCESS_KEY=XXXXXXXX
+AWS_REGION=XXXXXXXX
+S3_BUCKET_NAME=XXXXXXXX
+
+# ============================
+# MongoDB Atlas
+# ============================
+
+MONGODB_URI=mongodb+srv://XXXXXXXX
+MONGODB_DB=XXXXXXXX
+MONGODB_COLLECTION=XXXXXXXX
+
+# ============================
+# API KEY
+# ============================
+
+API_KEY=my-super-secret-key
+```
+
+
+-------------------OLD README version
 
 # Prérequis
 

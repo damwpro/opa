@@ -1,24 +1,23 @@
 import os
 import mlflow
 import pandas as pd
-
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.concurrency import asynccontextmanager
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 from typing import Dict
-
 from pymongo import MongoClient
-
 from common.utils.config import load_config
-from api.inference import prepare_latest_features
+from api.src.inference import prepare_latest_features
 
+api_key_scheme = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=True
+)
 
 # =====================================================
 # Config
 # =====================================================
-
-mongo_client = MongoClient(os.getenv("MONGODB_URI"))
-db = mongo_client[os.getenv("MONGODB_DB")]
-market_collection = db[os.getenv("MONGODB_COLLECTION")]
 
 config = load_config()
 
@@ -34,15 +33,12 @@ client = mlflow.tracking.MlflowClient()
 
 models: Dict[str, object] = {}
 
-app = FastAPI(title=config["api"]["title"], version=config["api"]["version"])
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Lifespan handler: appelé au démarrage et à l'arrêt de l'API
+    """
 
-
-# =====================================================
-# Startup: load latest model per symbol
-# =====================================================
-
-@app.on_event("startup")
-def load_models():
     global models
     models = {}
 
@@ -51,6 +47,7 @@ def load_models():
     experiment = client.get_experiment_by_name(EXPERIMENT_NAME)
     if experiment is None:
         print("[API] No MLflow experiment found")
+        yield
         return
 
     for symbol in config["symbols"]:
@@ -67,7 +64,7 @@ def load_models():
 
         run = runs[0]
 
-        artifact_path = f"{symbol}_{config['ml']['interval']}_h{config['ml']['horizon']}"
+        artifact_path = f"{symbol}_{INTERVAL}_h{HORIZON}"
         model_uri = f"runs:/{run.info.run_id}/{artifact_path}"
 
         print(f"[API] Loading model for {symbol}")
@@ -90,6 +87,45 @@ def load_models():
 
     print("[API] Model loading finished")
 
+    # l'app tourne ici
+    yield
+
+    # ici ce serait le shutdown (optionnel)
+    print("[API] Shutdown: cleaning resources")
+
+
+app = FastAPI(
+    title=config["api"]["title"],
+    version=config["api"]["version"],
+    openapi_tags=[
+        {"name": "Health", "description": "API health check"},
+        {"name": "Prediction", "description": "ML predictions"},
+        {"name": "Market Data", "description": "Market data for Streamlit"},
+    ],
+    lifespan=lifespan
+)
+
+# =====================================================
+# Startup: load latest model per symbol
+# =====================================================
+
+def verify_api_key(api_key: str = Depends(api_key_scheme)):
+    if api_key != os.getenv("API_KEY"):
+        raise HTTPException(status_code=401, detail="Invalid API Key")
+
+
+def get_market_collection():
+    mongo_uri = os.getenv("MONGODB_URI")
+    mongo_db = os.getenv("MONGODB_DB")
+    mongo_collection = os.getenv("MONGODB_COLLECTION")
+
+    if not all([mongo_uri, mongo_db, mongo_collection]):
+        raise RuntimeError("MongoDB environment variables are not set")
+
+    client = MongoClient(mongo_uri)
+    db = client[mongo_db]
+    return db[mongo_collection]
+
 def get_latest_run(symbol: str):
     experiment = client.get_experiment_by_name(EXPERIMENT_NAME)
     runs = client.search_runs(
@@ -102,7 +138,7 @@ def get_latest_run(symbol: str):
 
 
 # =====================================================
-# Schemas
+# Models
 # =====================================================
 
 class PredictionRequest(BaseModel):
@@ -118,7 +154,7 @@ class PredictionResponse(BaseModel):
 # Endpoints
 # =====================================================
 
-@app.get("/health")
+@app.get("/health", tags=["Health"])
 def health():
     return {
         "status": "ok",
@@ -132,7 +168,12 @@ def health():
         }
     }
 
-@app.post("/predict", response_model=PredictionResponse)
+@app.post(
+    "/predict", 
+    tags=["Prediction"], 
+    response_model=PredictionResponse, 
+    dependencies=[Depends(verify_api_key)]
+)
 def predict(req: PredictionRequest):
 
     symbol = req.symbol
@@ -165,6 +206,7 @@ def predict(req: PredictionRequest):
     model = models[symbol]["model"]
 
     # Récupération MongoDB
+    market_collection = get_market_collection()
     cursor = (
         market_collection.find(
             {"symbol": symbol, "interval": INTERVAL}
@@ -199,3 +241,63 @@ def predict(req: PredictionRequest):
         "prediction": prediction,
         "run_id": models[symbol]["run_id"],
     }
+
+@app.get(
+    "/market-data", 
+    tags=["Market Data"], 
+    dependencies=[Depends(verify_api_key)]
+)
+def get_market_data(
+    symbol: str,
+    interval: str,
+    limit: int = 500
+):
+    """
+    Renvoie les données OHLCV depuis MongoDB (collection klines)
+    Utilisé par Streamlit
+    """
+    market_collection = get_market_collection()
+    cursor = (
+        market_collection.find(
+            {
+                "symbol": symbol,
+                "interval": interval
+            },
+            {"_id": 0}
+        )
+        .sort("open_time", -1)
+        .limit(limit)
+    )
+
+    data = list(cursor)
+
+    if not data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No market data found for {symbol} ({interval})"
+        )
+
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "count": len(data),
+        "data": list(reversed(data))  # ordre chronologique
+    }
+
+@app.get(
+    "/latest-candle",
+    tags=["Market Data"],
+    dependencies=[Depends(verify_api_key)]
+)
+def latest_candle(symbol: str, interval: str):
+    market_collection = get_market_collection()
+    candle = market_collection.find_one(
+        {"symbol": symbol, "interval": interval},
+        sort=[("open_time", -1)],
+        projection={"_id": 0}
+    )
+
+    if candle is None:
+        raise HTTPException(404, "No data found")
+
+    return candle
