@@ -156,11 +156,17 @@ docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
 docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_opa_default opa-ml-training:latest
 ```
 
+## URL utilisées dans le projet
+
+API : http://localhost:8000/docs  
+Streamlit : http://localhost:8501/  
+MLflow : http://localhost:5000/
 
 ## Variables d'environnement (.env)
 
 Créez un fichier '.env' à la racine du projet NOV25_BDE_OPA qui contiendra tous les secrets personnels utilisés dans le projet.
 Ce fichier est déjà dans le gitignore, il sera automatiquement ignoré par Git.
+Utilisez le fichier .env.template à la racine du projet pour créer votre fichier .env.
 
 
 ```env
@@ -179,7 +185,6 @@ S3_BUCKET_NAME=XXXXXXXX
 
 MONGODB_URI=mongodb+srv://XXXXXXXX
 MONGODB_DB=XXXXXXXX
-MONGODB_COLLECTION=XXXXXXXX
 
 # ============================
 # API KEY

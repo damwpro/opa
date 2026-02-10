@@ -1,7 +1,9 @@
 import os
 from pyspark.sql import SparkSession, functions as F
 from pyspark.sql.window import Window
+
 from common.utils.config import load_config
+from common.utils.horizon import compute_horizon_steps
 
 
 # =====================================================
@@ -15,7 +17,7 @@ if not S3_BUCKET:
     raise RuntimeError("S3_BUCKET_NAME not set")
 
 SYMBOLS = config["symbols"]
-INTERVAL = config["ml"]["interval"]
+INTERVALS = config["intervals"]
 
 HORIZON = config["ml"]["horizon"]
 BUY_THRESHOLD = config["ml"]["buy_threshold"]
@@ -41,48 +43,55 @@ spark = (
 # =====================================================
 
 for symbol in SYMBOLS:
+    for interval in INTERVALS:
 
-    silver_path = (
-        f"s3a://{S3_BUCKET}/" +
-        silver_template.format(symbol=symbol, interval=INTERVAL)
-    )
+        horizon_steps = compute_horizon_steps(HORIZON, interval)
 
-    gold_path = (
-        f"s3a://{S3_BUCKET}/" +
-        gold_template.format(symbol=symbol, interval=INTERVAL)
-    )
+        print(
+            f"Building GOLD for {symbol} | interval={interval} "
+            f"horizon={HORIZON} => {horizon_steps} steps"
+        )
 
-    df = (
-        spark.read.parquet(silver_path)
-        .orderBy("open_time")
-    )
+        silver_path = (
+            f"s3a://{S3_BUCKET}/" +
+            silver_template.format(symbol=symbol, interval=interval)
+        )
 
-    w = Window.orderBy("open_time")
+        gold_path = (
+            f"s3a://{S3_BUCKET}/" +
+            gold_template.format(symbol=symbol, interval=interval)
+        )
 
-    df = df.withColumn(
-        "future_close",
-        F.lead("close", HORIZON).over(w)
-    )
+        df = (
+            spark.read.parquet(silver_path)
+            .orderBy("open_time")
+        )
 
-    df = df.withColumn(
-        "future_return",
-        (F.col("future_close") - F.col("close")) / F.col("close")
-    )
+        w = Window.orderBy("open_time")
 
-    df = df.withColumn(
-        "target",
-        F.when(F.col("future_return") > BUY_THRESHOLD, F.lit("BUY"))
-         .when(F.col("future_return") < SELL_THRESHOLD, F.lit("SELL"))
-         .otherwise(F.lit("HOLD"))
-    )
+        df = df.withColumn(
+            "future_close",
+            F.lead("close", horizon_steps).over(w)   # CHANGÉ
+        )
 
-    (
-        df
-        .dropna(subset=["future_close"])
-        .write
-        .mode("overwrite")
-        .parquet(gold_path)
-    )
+        df = df.withColumn(
+            "future_return",
+            (F.col("future_close") - F.col("close")) / F.col("close")
+        )
 
+        df = df.withColumn(
+            "target",
+            F.when(F.col("future_return") > BUY_THRESHOLD, F.lit("BUY"))
+            .when(F.col("future_return") < SELL_THRESHOLD, F.lit("SELL"))
+            .otherwise(F.lit("HOLD"))
+        )
+
+        (
+            df
+            .dropna(subset=["future_close"])
+            .write
+            .mode("overwrite")
+            .parquet(gold_path)
+        )
 
 spark.stop()

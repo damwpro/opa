@@ -13,7 +13,6 @@ from common.utils.config import load_config
 
 MONGODB_URI = os.getenv("MONGODB_URI")
 MONGODB_DB = os.getenv("MONGODB_DB")
-MONGODB_COLLECTION = os.getenv("MONGODB_COLLECTION")
 
 # =========================================================
 # Load config.yaml
@@ -29,9 +28,10 @@ WS_BASE_URL = config["binance"]["base_url_websocket"]
 # MongoDB (async)
 # =========================================================
 
+
 mongo_client = AsyncIOMotorClient(MONGODB_URI)
 db = mongo_client[MONGODB_DB]
-collection = db[MONGODB_COLLECTION]
+collection = db[config["mongodb"]["collections"]["klines"]]
 
 # =========================================================
 # WebSocket URL builder

@@ -9,7 +9,6 @@ symbols:
   - ETHUSDT
 
 intervals:
-  - 1m
   - 5m
   - 15m
   - 30m
@@ -23,11 +22,10 @@ s3:
   gold_key_template: "market_data/gold/symbol={symbol}/interval={interval}"
 
 ml:
-  interval: "5m"
-  window_size: 50
-  horizon: 6
+  horizon: "30m"
   buy_threshold: 0.004
   sell_threshold: -0.004
+  window_size: 50
 
   models:
     default:
@@ -44,10 +42,15 @@ ml:
         SELL: 4
 
 mlflow:
-  tracking_uri: "http://mlflow:5000"
-  experiment_name: "OPA"
+  experiment_name: "OPA_experiments"
 
 api:
   title: "OPA API"
   version: "1.0.0"
 
+display:
+  candle_intervals: ["5m", "15m", "30m"]
+
+mongodb:
+  collections:
+    klines: "klines"

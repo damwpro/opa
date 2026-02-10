@@ -47,7 +47,7 @@ MODEL_CONFIG = ML_CONFIG["models"]
 client = MongoClient(os.getenv("MONGODB_URI"))
 db = client[os.getenv("MONGODB_DB")]
 
-market_collection = db[os.getenv("MONGODB_COLLECTION")]
+market_collection = db[config["mongodb"]["collections"]["klines"]]
 decision_collection = db["decisions"]
 
 # =========================================================
