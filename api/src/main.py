@@ -1,14 +1,17 @@
 import os
 import mlflow
 import pandas as pd
+
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.concurrency import asynccontextmanager
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
-from typing import Dict
+from typing import Dict, Tuple
 from pymongo import MongoClient
+
 from common.utils.config import load_config
-from api.src.inference import prepare_latest_features
+from common.utils.features import prepare_latest_features, compute_features, FEATURE_COLS
+
 
 api_key_scheme = APIKeyHeader(
     name="X-API-Key",
@@ -21,24 +24,24 @@ api_key_scheme = APIKeyHeader(
 
 config = load_config()
 
-MLFLOW_URI = config["mlflow"]["tracking_uri"]
+MLFLOW_URI = os.getenv("MLFLOW_URI", "http://mlflow:5000")
 EXPERIMENT_NAME = config["mlflow"]["experiment_name"]
 
-INTERVAL = config["ml"]["interval"]
+INTERVALS = config["intervals"]
 HORIZON = config["ml"]["horizon"]
 WINDOW_SIZE = config["ml"]["window_size"]
 
 mlflow.set_tracking_uri(MLFLOW_URI)
 client = mlflow.tracking.MlflowClient()
 
-models: Dict[str, object] = {}
+models: Dict[Tuple[str, str], dict] = {}
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     Lifespan handler: appelé au démarrage et à l'arrêt de l'API
     """
-
     global models
     models = {}
 
@@ -50,47 +53,53 @@ async def lifespan(app: FastAPI):
         yield
         return
 
+    # =================================================
+    # Chargement 1 modèle par (symbol, interval)
+    # =================================================
     for symbol in config["symbols"]:
-        runs = client.search_runs(
-            experiment_ids=[experiment.experiment_id],
-            filter_string=f"params.symbol = '{symbol}'",
-            order_by=["start_time DESC"],
-            max_results=1,
-        )
+        for interval in INTERVALS:
 
-        if not runs:
-            print(f"[API] No run found for {symbol}")
-            continue
+            runs = client.search_runs(
+                experiment_ids=[experiment.experiment_id],
+                filter_string=(
+                    f"params.symbol = '{symbol}' "
+                    f"and params.interval = '{interval}'"
+                ),
+                order_by=["start_time DESC"],
+                max_results=1,
+            )
 
-        run = runs[0]
+            if not runs:
+                print(f"[API] No run found for {symbol} ({interval})")
+                continue
 
-        artifact_path = f"{symbol}_{INTERVAL}_h{HORIZON}"
-        model_uri = f"runs:/{run.info.run_id}/{artifact_path}"
+            run = runs[0]
 
-        print(f"[API] Loading model for {symbol}")
-        print(f"[API] → {model_uri}")
+            artifact_path = f"{symbol}_{interval}_h{HORIZON}"
+            model_uri = f"runs:/{run.info.run_id}/{artifact_path}"
 
-        try:
-            model = mlflow.sklearn.load_model(model_uri)
+            print(f"[API] Loading model for {symbol} ({interval})")
+            print(f"[API] → {model_uri}")
 
-            models[symbol] = {
-                "model": model,
-                "run_id": run.info.run_id,
-                "artifact_path": artifact_path,
-                "start_time": run.info.start_time,
-            }
+            try:
+                model = mlflow.sklearn.load_model(model_uri)
 
-            print(f"[API] Loaded model for {symbol}")
+                models[(symbol, interval)] = {
+                    "model": model,
+                    "run_id": run.info.run_id,
+                    "artifact_path": artifact_path,
+                    "start_time": run.info.start_time,
+                }
 
-        except Exception as e:
-            print(f"[API] Failed to load model for {symbol}: {e}")
+                print(f"[API] Loaded model for {symbol} ({interval})")
+
+            except Exception as e:
+                print(f"[API] Failed to load model for {symbol} ({interval}): {e}")
 
     print("[API] Model loading finished")
 
-    # l'app tourne ici
     yield
 
-    # ici ce serait le shutdown (optionnel)
     print("[API] Shutdown: cleaning resources")
 
 
@@ -106,7 +115,7 @@ app = FastAPI(
 )
 
 # =====================================================
-# Startup: load latest model per symbol
+# Security
 # =====================================================
 
 def verify_api_key(api_key: str = Depends(api_key_scheme)):
@@ -114,23 +123,31 @@ def verify_api_key(api_key: str = Depends(api_key_scheme)):
         raise HTTPException(status_code=401, detail="Invalid API Key")
 
 
+# =====================================================
+# MongoDB
+# =====================================================
+
 def get_market_collection():
     mongo_uri = os.getenv("MONGODB_URI")
     mongo_db = os.getenv("MONGODB_DB")
-    mongo_collection = os.getenv("MONGODB_COLLECTION")
+    collection_klines = config["mongodb"]["collections"]["klines"]
 
-    if not all([mongo_uri, mongo_db, mongo_collection]):
+    if not all([mongo_uri, mongo_db, collection_klines]):
         raise RuntimeError("MongoDB environment variables are not set")
 
     client = MongoClient(mongo_uri)
     db = client[mongo_db]
-    return db[mongo_collection]
+    return db[collection_klines]
 
-def get_latest_run(symbol: str):
+
+def get_latest_run(symbol: str, interval: str):     # CHANGÉ
     experiment = client.get_experiment_by_name(EXPERIMENT_NAME)
     runs = client.search_runs(
         experiment_ids=[experiment.experiment_id],
-        filter_string=f"params.symbol = '{symbol}'",
+        filter_string=(
+            f"params.symbol = '{symbol}' "
+            f"and params.interval = '{interval}'"
+        ),                                           # CHANGÉ
         order_by=["start_time DESC"],
         max_results=1,
     )
@@ -143,11 +160,14 @@ def get_latest_run(symbol: str):
 
 class PredictionRequest(BaseModel):
     symbol: str
+    interval: str
 
 
 class PredictionResponse(BaseModel):
     symbol: str
+    interval: str
     prediction: str
+    confidence: float
 
 
 # =====================================================
@@ -159,57 +179,60 @@ def health():
     return {
         "status": "ok",
         "models": {
-            symbol: {
+            f"{symbol}_{interval}": {
                 "run_id": data["run_id"],
                 "artifact_path": data["artifact_path"],
                 "start_time": data["start_time"],
             }
-            for symbol, data in models.items()
+            for (symbol, interval), data in models.items()
         }
     }
 
+
 @app.post(
-    "/predict", 
-    tags=["Prediction"], 
-    response_model=PredictionResponse, 
+    "/predict",
+    tags=["Prediction"],
+    response_model=PredictionResponse,
     dependencies=[Depends(verify_api_key)]
 )
 def predict(req: PredictionRequest):
 
     symbol = req.symbol
+    interval = req.interval
+    key = (symbol, interval)
 
-    # Vérifier le dernier run MLflow
-    latest_run = get_latest_run(symbol)
+    latest_run = get_latest_run(symbol, interval)
     if latest_run is None:
-        raise HTTPException(404, "No model found for symbol")
+        raise HTTPException(404, "No model found for symbol/interval")
 
     latest_run_id = latest_run.info.run_id
 
-    # Reload du modèle si nouveau run
+    # Reload si nouveau run
     if (
-        symbol not in models
-        or models[symbol]["run_id"] != latest_run_id
+        key not in models
+        or models[key]["run_id"] != latest_run_id
     ):
-        artifact_path = f"{symbol}_{INTERVAL}_h{config['ml']['horizon']}"
+        artifact_path = f"{symbol}_{interval}_h{HORIZON}"
         model_uri = f"runs:/{latest_run_id}/{artifact_path}"
 
         model = mlflow.sklearn.load_model(model_uri)
 
-        models[symbol] = {
+        models[key] = {
             "model": model,
             "run_id": latest_run_id,
             "artifact_path": artifact_path,
+            "start_time": latest_run.info.start_time,
         }
 
-        print(f"[API] Reloaded model for {symbol}")
+        print(f"[API] Reloaded model for {symbol} ({interval})")
 
-    model = models[symbol]["model"]
+    model = models[key]["model"]
 
     # Récupération MongoDB
     market_collection = get_market_collection()
     cursor = (
         market_collection.find(
-            {"symbol": symbol, "interval": INTERVAL}
+            {"symbol": symbol, "interval": interval}
         )
         .sort("open_time", -1)
         .limit(WINDOW_SIZE)
@@ -219,7 +242,8 @@ def predict(req: PredictionRequest):
     if len(candles) < WINDOW_SIZE:
         raise HTTPException(
             400,
-            f"Not enough market data for {symbol} ({len(candles)}/{WINDOW_SIZE})"
+            f"Not enough market data for {symbol} ({interval}) "
+            f"({len(candles)}/{WINDOW_SIZE})"
         )
 
     df = (
@@ -228,45 +252,48 @@ def predict(req: PredictionRequest):
         .reset_index(drop=True)
     )
 
-    # Feature engineering + anti-leakage
     X = prepare_latest_features(df)
     if X is None:
         raise HTTPException(400, "Feature computation failed")
 
-    # Prédiction
-    prediction = model.predict(X)[0]
+    # ----- Prediction + confidence -----
+    probas = model.predict_proba(X)[0]
+    pred_idx = probas.argmax()
+
+    prediction = model.classes_[pred_idx]
+    confidence = float(probas[pred_idx])
 
     return {
         "symbol": symbol,
+        "interval": interval,
         "prediction": prediction,
-        "run_id": models[symbol]["run_id"],
+        "confidence": confidence,
+        "run_id": models[key]["run_id"],
     }
 
+
+
 @app.get(
-    "/market-data", 
-    tags=["Market Data"], 
+    "/market-data",
+    tags=["Market Data"],
     dependencies=[Depends(verify_api_key)]
 )
 def get_market_data(
     symbol: str,
     interval: str,
-    limit: int = 500
+    limit: int = 100
 ):
-    """
-    Renvoie les données OHLCV depuis MongoDB (collection klines)
-    Utilisé par Streamlit
-    """
     market_collection = get_market_collection()
+
+    limit_with_window_size = limit + WINDOW_SIZE
+
     cursor = (
         market_collection.find(
-            {
-                "symbol": symbol,
-                "interval": interval
-            },
+            {"symbol": symbol, "interval": interval},
             {"_id": 0}
         )
         .sort("open_time", -1)
-        .limit(limit)
+        .limit(limit_with_window_size)
     )
 
     data = list(cursor)
@@ -277,27 +304,37 @@ def get_market_data(
             detail=f"No market data found for {symbol} ({interval})"
         )
 
+    if len(data) < limit_with_window_size:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Not enough market data to compute indicators for {symbol} "
+                f"({len(data)}/{limit_with_window_size})"
+            )
+        )
+
+    data = list(reversed(data))
+
+    df = pd.DataFrame(data)
+
+    df = compute_features(df)
+    df = df.dropna().reset_index(drop=True)
+
+    if len(df) < limit:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Feature computation resulted in insufficient rows "
+                f"({len(df)}/{limit})"
+            )
+        )
+
+    df = df.tail(limit)
+
     return {
         "symbol": symbol,
         "interval": interval,
-        "count": len(data),
-        "data": list(reversed(data))  # ordre chronologique
+        "count": len(df),
+        "features": FEATURE_COLS,
+        "data": df.to_dict(orient="records")
     }
-
-@app.get(
-    "/latest-candle",
-    tags=["Market Data"],
-    dependencies=[Depends(verify_api_key)]
-)
-def latest_candle(symbol: str, interval: str):
-    market_collection = get_market_collection()
-    candle = market_collection.find_one(
-        {"symbol": symbol, "interval": interval},
-        sort=[("open_time", -1)],
-        projection={"_id": 0}
-    )
-
-    if candle is None:
-        raise HTTPException(404, "No data found")
-
-    return candle

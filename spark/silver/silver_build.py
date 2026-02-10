@@ -1,7 +1,9 @@
 import os
-from pyspark.sql import SparkSession, functions as F
-from pyspark.sql.window import Window
+import pandas as pd
+
+from pyspark.sql import SparkSession
 from common.utils.config import load_config
+from common.utils.features import compute_features, FEATURE_COLS
 
 
 # =====================================================
@@ -15,7 +17,7 @@ if not S3_BUCKET:
     raise RuntimeError("S3_BUCKET_NAME not set")
 
 SYMBOLS = config["symbols"]
-INTERVAL = config["ml"]["interval"]
+INTERVALS = config["intervals"]
 
 bronze_template = config["s3"]["bronze_key_template"]
 silver_template = config["s3"]["silver_key_template"]
@@ -35,72 +37,53 @@ spark = (
 
 
 # =====================================================
-# Silver features
+# Silver build
 # =====================================================
 
 for symbol in SYMBOLS:
+    for interval in INTERVALS:
 
-    bronze_path = (
-        f"s3a://{S3_BUCKET}/" +
-        bronze_all_years.format(symbol=symbol, interval=INTERVAL)
-    )
+        bronze_path = (
+            f"s3a://{S3_BUCKET}/"
+            + bronze_all_years.format(symbol=symbol, interval=interval)
+        )
 
-    silver_path = (
-        f"s3a://{S3_BUCKET}/" +
-        silver_template.format(symbol=symbol, interval=INTERVAL)
-    )
+        silver_path = (
+            f"s3a://{S3_BUCKET}/"
+            + silver_template.format(symbol=symbol, interval=interval)
+        )
 
-    df = (
-        spark.read.parquet(bronze_path)
-        .withColumn("open_time", F.col("open_time").cast("timestamp"))
-        .orderBy("open_time")
-    )
+        print(f"\n[PROCESSING] {symbol} {interval}")
+        print(f"[BRONZE] {bronze_path}")
+        print(f"[SILVER] {silver_path}")
 
-    w = Window.orderBy("open_time")
+        # ---- 1. Lecture Spark
+        df_spark = spark.read.parquet(bronze_path)
 
-    # ===== RSI 14 =====
-    delta = F.col("close") - F.lag("close", 1).over(w)
-    gain = F.when(delta > 0, delta).otherwise(0)
-    loss = F.when(delta < 0, -delta).otherwise(0)
+        # ---- 2. Spark -> Pandas
+        df = df_spark.toPandas()
 
-    avg_gain = F.avg(gain).over(w.rowsBetween(-14, 0))
-    avg_loss = F.avg(loss).over(w.rowsBetween(-14, 0))
+        if df.empty:
+            print("[SKIP] Empty dataframe")
+            continue
 
-    rs = avg_gain / avg_loss
-    df = df.withColumn("rsi_14", 100 - (100 / (1 + rs)))
+        df = df.sort_values("open_time")
 
-    # ===== SMA / EMA =====
-    df = df.withColumn("sma_10", F.avg("close").over(w.rowsBetween(-10, 0)))
-    df = df.withColumn("sma_30", F.avg("close").over(w.rowsBetween(-30, 0)))
-    df = df.withColumn("ema_10", F.avg("close").over(w.rowsBetween(-9, 0)))
-    df = df.withColumn("ema_30", F.avg("close").over(w.rowsBetween(-29, 0)))
+        # ---- 3. Calcul des features (Pandas, code commun)
+        df = compute_features(df)
 
-    # ===== MACD =====
-    ema_12 = F.avg("close").over(w.rowsBetween(-11, 0))
-    ema_26 = F.avg("close").over(w.rowsBetween(-25, 0))
+        # anti data leakage
+        df[FEATURE_COLS] = df[FEATURE_COLS].shift(1)
+        df = df.dropna(subset=FEATURE_COLS)
 
-    df = df.withColumn("macd", ema_12 - ema_26)
-    df = df.withColumn("macd_signal", F.avg("macd").over(w.rowsBetween(-9, 0)))
+        # ---- 4. Pandas -> Spark
+        df_silver = spark.createDataFrame(df)
 
-    # ===== Anti data leakage =====
-    feature_cols = [
-        "rsi_14",
-        "sma_10", "ema_10",
-        "sma_30", "ema_30",
-        "macd", "macd_signal"
-    ]
+        # ---- 5. Écriture Silver
+        df_silver = df_silver.coalesce(1)
+        df_silver.write.mode("overwrite").parquet(silver_path)
 
-    for c in feature_cols:
-        df = df.withColumn(c, F.lag(c, 1).over(w))
-
-    # ===== Write silver =====
-    (
-        df
-        .dropna(subset=feature_cols)
-        .write
-        .mode("overwrite")
-        .parquet(silver_path)
-    )
+    print(f"[DONE] {symbol}")
 
 
 spark.stop()

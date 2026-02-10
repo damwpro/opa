@@ -6,7 +6,7 @@ import mongomock
 
 import sys
 from pathlib import Path
-import os
+
 
 # ============================
 # Path fix
@@ -26,6 +26,12 @@ AUTH_HEADERS = {
     "X-API-Key": TEST_API_KEY
 }
 
+TEST_SYMBOL = "BTCUSDT"
+TEST_INTERVAL = "5m"
+WINDOW_SIZE = 50
+LIMIT = 5
+TOTAL_DOCS = WINDOW_SIZE + LIMIT
+
 # ============================
 # Fixtures
 # ============================
@@ -33,10 +39,7 @@ AUTH_HEADERS = {
 @pytest.fixture(autouse=True)
 def set_test_env(monkeypatch):
     """
-    Cette fixture est appliquée AUTOMATIQUEMENT
-    à tous les tests (autouse=True).
-
-    Elle définit la variable d'environnement API_KEY
+    Définit la variable d'environnement API_KEY
     utilisée par verify_api_key.
     """
     monkeypatch.setenv("API_KEY", TEST_API_KEY)
@@ -51,13 +54,14 @@ def client(monkeypatch):
     mock_db = mock_client["test_db"]
     mock_collection = mock_db["klines"]
 
-    # Fake data
+    # Fake market data (IMPORTANT : assez de lignes)
     now = datetime.now(UTC)
     docs = []
-    for i in range(10):
+
+    for i in range(TOTAL_DOCS):
         docs.append({
-            "symbol": "BTCUSDT",
-            "interval": "5m",
+            "symbol": TEST_SYMBOL,
+            "interval": TEST_INTERVAL,
             "open_time": now - timedelta(minutes=5 * i),
             "open": 100 + i,
             "high": 101 + i,
@@ -83,23 +87,37 @@ def client(monkeypatch):
 def test_market_data_ok(client):
     response = client.get(
         "/market-data",
-        params={"symbol": "BTCUSDT", "interval": "5m", "limit": 5},
+        params={
+            "symbol": TEST_SYMBOL,
+            "interval": TEST_INTERVAL,
+            "limit": LIMIT
+        },
         headers=AUTH_HEADERS
     )
 
     assert response.status_code == 200
 
     body = response.json()
-    assert body["symbol"] == "BTCUSDT"
-    assert body["interval"] == "5m"
-    assert body["count"] == 5
-    assert len(body["data"]) == 5
+
+    assert body["symbol"] == TEST_SYMBOL
+    assert body["interval"] == TEST_INTERVAL
+    assert body["count"] == LIMIT
+    assert len(body["data"]) == LIMIT
+
+    # Vérifier que les features sont présentes
+    for row in body["data"]:
+        assert "close" in row
+        assert "rsi_14" in row
+        assert "macd" in row
 
 
 def test_market_data_not_found(client):
     response = client.get(
         "/market-data",
-        params={"symbol": "ETHUSDT", "interval": "5m"},
+        params={
+            "symbol": "ETHUSDT",
+            "interval": TEST_INTERVAL
+        },
         headers=AUTH_HEADERS
     )
 
@@ -112,36 +130,10 @@ def test_market_data_unauthorized(client):
     """
     response = client.get(
         "/market-data",
-        params={"symbol": "BTCUSDT", "interval": "5m"}
+        params={
+            "symbol": TEST_SYMBOL,
+            "interval": TEST_INTERVAL
+        }
     )
 
     assert response.status_code in (401, 422)
-
-# ============================
-# Tests /latest-candle
-# ============================
-
-def test_latest_candle_ok(client):
-    response = client.get(
-        "/latest-candle",
-        params={"symbol": "BTCUSDT", "interval": "5m"},
-        headers=AUTH_HEADERS
-    )
-
-    assert response.status_code == 200
-
-    body = response.json()
-    assert body["symbol"] == "BTCUSDT"
-    assert body["interval"] == "5m"
-    assert "open_time" in body
-    assert "close" in body
-
-
-def test_latest_candle_not_found(client):
-    response = client.get(
-        "/latest-candle",
-        params={"symbol": "ETHUSDT", "interval": "5m"},
-        headers=AUTH_HEADERS
-    )
-
-    assert response.status_code == 404
