@@ -194,6 +194,16 @@ API_KEY=my-super-secret-key
 ```
 
 
+POUR créer un utilisateur (login:admin, password:admin) afin de se connecter à l'UI d'Airflow:
+
+$ docker exec -it opa-airflow-webserver airflow users create \
+  --username admin \
+  --firstname Admin \
+  --lastname User \
+  --role Admin \
+  --email admin@opa.local \
+  --password admin
+
 -------------------OLD README version
 
 # Prérequis

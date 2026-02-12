@@ -1,19 +1,61 @@
 services:
-  streaming-ingestion:
-    image: opa-streaming-ingestion:latest
-    build:
-      context: .
-      dockerfile: ingestion/streaming/Dockerfile
+
+  # ==========================================================
+  # AIRFLOW
+  # ==========================================================
+
+  airflow-postgres:
+    image: postgres:15.15
+    container_name: opa-airflow-postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - opa-network
+
+  airflow-webserver:
+    image: apache/airflow:2.11.0-python3.12
+    container_name: opa-airflow-webserver
+    user: "0:0"
+    depends_on:
+      - airflow-postgres
     env_file:
       - .env
-    # Redémarrage automatique si crash
-    restart: unless-stopped
-    # Logs lisibles
-    tty: true
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8080:8080"
+    command: webserver
+    networks:
+      - opa-network
+
+  airflow-scheduler:
+    image: apache/airflow:2.11.0-python3.12
+    container_name: opa-airflow-scheduler
+    user: "0:0"
+    depends_on:
+      - airflow-postgres
+    env_file:
+      - .env
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: scheduler
+    networks:
+      - opa-network
+  
+  # ==========================================================
+  # MLFLOW
+  # ==========================================================
 
   mlflow:
     image: opa-mlflow:latest
     build: ./mlflow
+    container_name: opa-mlflow
     ports:
       - "5000:5000"
     env_file:
@@ -22,30 +64,62 @@ services:
       MLFLOW_ARTIFACT_ROOT: s3://${S3_BUCKET_NAME}/mlflow-artifacts
     volumes:
       - mlflow_backend:/mlflow
+    networks:
+      - opa-network
+  
+  # ==========================================================
+  # API
+  # ==========================================================
 
   api:
     image: opa-api:latest
     build:
       context: .
       dockerfile: api/Dockerfile
+    container_name: opa-api
     ports:
       - "8000:8000"
     env_file:
       - .env
     depends_on:
       - mlflow
+    networks:
+      - opa-network
+
+  # ==========================================================
+  # STREAMLIT
+  # ==========================================================
 
   streamlit:
     image: opa-streamlit:latest
     build:
       context: .
       dockerfile: streamlit/Dockerfile
+    container_name: opa-streamlit
     ports:
       - "8501:8501"
     env_file:
       - .env
     depends_on:
       - api
+    networks:
+      - opa-network
+
+
+# ==========================================================
+# VOLUMES PERSISTANTS
+# ==========================================================
 
 volumes:
+  postgres_data:
   mlflow_backend:
+
+
+# ==========================================================
+# NETWORK
+# ==========================================================
+
+networks:
+  opa-network:
+    name: opa-network
+    driver: bridge
