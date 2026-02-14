@@ -21,7 +21,9 @@ COLORS = {
     "volume": "#1f77b4",
     "rsi": "#17becf",
     "macd": "#7029b3",
-    "signal": "#7a3a2e",
+    "signal": "#dfd119",
+    "macd_hist_pos": "#2ca02c",
+    "macd_hist_neg": "#d62728",
 }
 
 PREDICTION_DISPLAY = {
@@ -266,9 +268,13 @@ try:
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = df[col].astype(float)
 
+    df["macd"] = df["macd"].astype(float)
+    df["macd_signal"] = df["macd_signal"].astype(float)
+    df["macd_hist"] = df["macd"] - df["macd_signal"]
+
     df = df.tail(limit)
 
-    # ===== Prediction (AJOUT MINIMAL) =====
+    # ===== Prediction =====
     prediction_data = fetch_prediction(symbol, interval)
     prediction = prediction_data["prediction"]
     confidence = prediction_data["confidence"]
@@ -348,8 +354,45 @@ try:
 
     if show_macd:
         current_row += 1
-        fig.add_trace(go.Scatter(x=df["open_time"], y=df["macd"], name="MACD", line=dict(color=COLORS["macd"])), row=current_row, col=1)
-        fig.add_trace(go.Scatter(x=df["open_time"], y=df["macd_signal"], name="Signal", line=dict(color=COLORS["signal"])), row=current_row, col=1)
+        fig.add_trace(
+            go.Bar(
+                x=df["open_time"],
+                y=df["macd_hist"],
+                name="Histogram",
+                marker_color=[
+                    COLORS["macd_hist_pos"] if val >= 0
+                    else COLORS["macd_hist_neg"]
+                    for val in df["macd_hist"]
+                ],
+                showlegend=False,
+            ),
+            row=current_row,
+            col=1,
+        )
+
+        fig.add_trace(
+            go.Scatter(
+                x=df["open_time"], 
+                y=df["macd"], 
+                name="MACD", 
+                line=dict(color=COLORS["macd"])
+            ), 
+            row=current_row, 
+            col=1
+        )
+
+        fig.add_trace(
+            go.Scatter(
+                x=df["open_time"], 
+                y=df["macd_signal"], 
+                name="Signal", 
+                line=dict(color=COLORS["signal"])
+            ), 
+            row=current_row, 
+            col=1
+        )
+        
+        fig.add_hline(y=0, row=current_row, col=1, line_dash="dot")
         row_map["MACD"] = current_row
 
     # =================================================

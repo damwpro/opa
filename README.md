@@ -1,21 +1,14 @@
 # nov25_bde_opa
 ```bash
 NOV25_BDE_OPA/  
-├── README.md  
-├── docker-compose.yml  
-├── .dockerignore  
-├── .gitignore  
-│  
+│
+├── .github/  
+│   └── workflows/  
+│       └── tests.yml  
+│
 ├── airflow/  
-│   ├── Dockerfile  
-│   ├── requirements.txt  
-│   ├── dags/  
-│   │   ├── ingestion_historical_dag.py  
-│   │   ├── ingestion_websocket_dag.py  
-│   │   ├── spark_silver_dag.py  
-│   │   ├── spark_gold_dag.py  
-│   │   └── ml_training_dag.py  
-│   └── plugins/  
+│   └── dags/  
+│       └── pipeline_model_training.py
 │  
 ├── api/
 │   ├── __init.py__
@@ -32,9 +25,11 @@ NOV25_BDE_OPA/
 │   ├── config/  
 │   │   └── config.yaml  
 │   └── utils/  
-│       ├── backfill_parquet_to_mongo.py  
-│       ├── check_s3_parquet_file.py  
-│       └── config.py  
+│       ├── backfill_parquet_to_mongo.py
+│       ├── check_s3_parquet_file.py
+│       ├── config.py
+│       ├── features.py
+│       └── horizon.py
 │  
 ├── ingestion/  
 │   ├── historical/
@@ -59,6 +54,9 @@ NOV25_BDE_OPA/
 │   ├── Dockerfile
 │   └── requirements.txt
 │
+├── prometheus/
+│   └── prometheus.yml
+│
 ├── spark/
 │   ├── Dockerfile
 │   ├── requirements.txt
@@ -67,11 +65,17 @@ NOV25_BDE_OPA/
 │   └── gold/
 │       └── gold_build.py
 │
-└── streamlit/
-    ├── Dockerfile
-    ├── requirements.txt
-    └── src/
-        └── app.py
+├── streamlit/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── src/
+│       └── app.py
+│
+├── README.md  
+├── docker-compose.yml  
+├── .dockerignore  
+├── .gitignore  
+└── .env.template
 ```
 
 A lancer à la racine du repo:
@@ -158,9 +162,13 @@ docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_
 
 ## URL utilisées dans le projet
 
-API : http://localhost:8000/docs  
-Streamlit : http://localhost:8501/  
-MLflow : http://localhost:5000/
+API:        http://localhost:8000/docs  
+Streamlit:  http://localhost:8501/  
+MLflow:     http://localhost:5000/
+Airflow:    http://localhost:8080/
+Prometheus: http://localhost:9090/
+Grafana:    http://localhost:3000/
+cAdvisor:   http://localhost:8081/
 
 ## Variables d'environnement (.env)
 
@@ -193,6 +201,16 @@ MONGODB_DB=XXXXXXXX
 API_KEY=my-super-secret-key
 ```
 
+
+POUR créer un utilisateur (login:admin, password:admin) afin de se connecter à l'UI d'Airflow:
+
+$ docker exec -it opa-airflow-webserver airflow users create \
+  --username admin \
+  --firstname Admin \
+  --lastname User \
+  --role Admin \
+  --email admin@opa.local \
+  --password admin
 
 -------------------OLD README version
 
