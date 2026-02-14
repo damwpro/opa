@@ -22,7 +22,7 @@ default_args = {
     "depends_on_past": False,
     "start_date": datetime(2024, 1, 1),
     "retries": 1,
-    "retry_delay": timedelta(minutes=1),
+    "retry_delay": timedelta(minutes=5),
 }
 
 
@@ -50,7 +50,7 @@ with DAG(
     # =====================================================
 
     bronze_task = DockerOperator(
-        task_id="opa_historical_ingestion",
+        task_id="bronze_ingestion",
         image="opa-historical-ingestion:latest",
         api_version="auto",
         auto_remove="success",
@@ -75,7 +75,7 @@ with DAG(
     # =====================================================
 
     silver_task = DockerOperator(
-        task_id="opa_spark_silver",
+        task_id="silver_features",
         image="opa-spark-jobs:latest",
         api_version="auto",
         auto_remove="success",
@@ -93,7 +93,7 @@ with DAG(
     # =====================================================
 
     gold_task = DockerOperator(
-        task_id="opa_spark_gold",
+        task_id="gold_training_dataset",
         image="opa-spark-jobs:latest",
         api_version="auto",
         auto_remove="success",
@@ -110,7 +110,7 @@ with DAG(
     # =====================================================
 
     ml_task = DockerOperator(
-        task_id="opa_ml_training",
+        task_id="model_training",
         image="opa-ml-training:latest",
         api_version="auto",
         auto_remove="success",

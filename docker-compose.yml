@@ -11,6 +11,7 @@ services:
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: airflow
       POSTGRES_DB: airflow
+    stop_grace_period: 30s
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -24,6 +25,7 @@ services:
       - airflow-postgres
     env_file:
       - .env
+    restart: unless-stopped
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - /var/run/docker.sock:/var/run/docker.sock
@@ -41,13 +43,31 @@ services:
       - airflow-postgres
     env_file:
       - .env
+    restart: unless-stopped
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - /var/run/docker.sock:/var/run/docker.sock
     command: scheduler
     networks:
       - opa-network
-  
+
+  # ==========================================================
+  # STREAMING INGESTION
+  # ==========================================================
+
+  streaming-ingestion:
+    image: opa-streaming-ingestion:latest
+    build:
+      context: .
+      dockerfile: ingestion/streaming/Dockerfile
+    container_name: opa-streaming-ingestion
+    env_file:
+      - .env
+    restart: unless-stopped
+    tty: true
+    networks:
+      - opa-network
+
   # ==========================================================
   # MLFLOW
   # ==========================================================
@@ -105,6 +125,50 @@ services:
     networks:
       - opa-network
 
+  # ==========================================================
+  # MONITORING
+  # ==========================================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: opa-prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - cadvisor
+      - api
+    networks:
+      - opa-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: opa-grafana
+    ports:
+      - "3000:3000"
+    volumes:
+    - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - opa-network
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: opa-cadvisor
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    restart: unless-stopped
+    networks:
+      - opa-network
+
 
 # ==========================================================
 # VOLUMES PERSISTANTS
@@ -113,6 +177,8 @@ services:
 volumes:
   postgres_data:
   mlflow_backend:
+  grafana_data:
+  prometheus_data:
 
 
 # ==========================================================

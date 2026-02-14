@@ -1,8 +1,9 @@
 import os
 import mlflow
 import pandas as pd
-
-from fastapi import FastAPI, HTTPException, Depends
+import time
+from prometheus_client import Counter, Histogram, Gauge, generate_latest
+from fastapi import FastAPI, HTTPException, Depends, Response
 from fastapi.concurrency import asynccontextmanager
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
@@ -36,6 +37,34 @@ client = mlflow.tracking.MlflowClient()
 
 models: Dict[Tuple[str, str], dict] = {}
 
+# =====================================================
+# Prometheus Metrics
+# =====================================================
+
+REQUEST_COUNT = Counter(
+    "api_requests_total",
+    "Total number of API requests"
+)
+
+REQUEST_LATENCY = Histogram(
+    "api_request_latency_seconds",
+    "API request latency in seconds"
+)
+
+PREDICTION_COUNT = Counter(
+    "api_predictions_total",
+    "Total number of predictions made"
+)
+
+MONGO_ERRORS = Counter(
+    "api_mongo_errors_total",
+    "Total number of MongoDB errors"
+)
+
+API_HEALTH = Gauge(
+    "api_health_status",
+    "Health status of the API (1 = up, 0 = down)"
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,6 +73,8 @@ async def lifespan(app: FastAPI):
     """
     global models
     models = {}
+
+    API_HEALTH.set(1)
 
     print("[API] Starting model loading...")
 
@@ -101,7 +132,7 @@ async def lifespan(app: FastAPI):
     yield
 
     print("[API] Shutdown: cleaning resources")
-
+    API_HEALTH.set(0)
 
 app = FastAPI(
     title=config["api"]["title"],
@@ -113,6 +144,17 @@ app = FastAPI(
     ],
     lifespan=lifespan
 )
+
+@app.middleware("http")
+async def prometheus_middleware(request, call_next):
+    start_time = time.time()
+    response = await call_next(request)
+    duration = time.time() - start_time
+
+    REQUEST_COUNT.inc()
+    REQUEST_LATENCY.observe(duration)
+
+    return response
 
 # =====================================================
 # Security
@@ -135,10 +177,13 @@ def get_market_collection():
     if not all([mongo_uri, mongo_db, collection_klines]):
         raise RuntimeError("MongoDB environment variables are not set")
 
-    client = MongoClient(mongo_uri)
-    db = client[mongo_db]
-    return db[collection_klines]
-
+    try:
+        client = MongoClient(mongo_uri)
+        db = client[mongo_db]
+        return db[collection_klines]
+    except Exception:
+        MONGO_ERRORS.inc()
+        raise
 
 def get_latest_run(symbol: str, interval: str):     # CHANGÉ
     experiment = client.get_experiment_by_name(EXPERIMENT_NAME)
@@ -263,6 +308,8 @@ def predict(req: PredictionRequest):
     prediction = model.classes_[pred_idx]
     confidence = float(probas[pred_idx])
 
+    PREDICTION_COUNT.inc()
+
     return {
         "symbol": symbol,
         "interval": interval,
@@ -338,3 +385,11 @@ def get_market_data(
         "features": FEATURE_COLS,
         "data": df.to_dict(orient="records")
     }
+
+
+@app.get(
+    "/metrics",
+    tags=["Metrics"]
+)
+def metrics():
+    return Response(generate_latest(), media_type="text/plain")
