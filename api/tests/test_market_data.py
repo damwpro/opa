@@ -85,6 +85,20 @@ def client(monkeypatch):
 # ============================
 
 def test_market_data_ok(client):
+    """
+    Vérifie que l'endpoint /market-data retourne correctement
+    des données de marché lorsque :
+
+    - L'API Key est valide
+    - Le symbole et l'intervalle existent en base
+    - Un paramètre 'limit' est fourni
+
+    Ce test valide :
+    - Le code HTTP 200
+    - La cohérence des métadonnées retournées (symbol, interval, count)
+    - Le respect du paramètre 'limit'
+    - La présence des features calculées (close, rsi_14, macd)
+    """
     response = client.get(
         "/market-data",
         params={
@@ -112,6 +126,14 @@ def test_market_data_ok(client):
 
 
 def test_market_data_not_found(client):
+    """
+    Vérifie que l'endpoint /market-data retourne une erreur 404
+    lorsque le symbole demandé n'existe pas en base de données.
+
+    Ce test valide :
+    - Le code HTTP 404
+    - Le bon comportement de l'API en cas d'absence de données
+    """
     response = client.get(
         "/market-data",
         params={
@@ -126,7 +148,13 @@ def test_market_data_not_found(client):
 
 def test_market_data_unauthorized(client):
     """
-    Test sans API Key → doit échouer
+    Vérifie que l'endpoint /market-data refuse l'accès
+    lorsqu'aucune API Key n'est fournie dans les headers.
+
+    Ce test valide :
+    - Que la protection par API Key est bien appliquée
+    - Que l'API retourne un code d'erreur (401 ou 422)
+      en cas d'authentification manquante
     """
     response = client.get(
         "/market-data",

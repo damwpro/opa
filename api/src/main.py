@@ -219,6 +219,7 @@ class PredictionResponse(BaseModel):
 # Endpoints
 # =====================================================
 
+# Retourne l'état de l'API et les modèles ML actuellement chargés en mémoire.
 @app.get("/health", tags=["Health"])
 def health():
     return {
@@ -233,7 +234,7 @@ def health():
         }
     }
 
-
+# Génère une prédiction ML et son niveau de confiance pour un symbole et intervalle donnés.
 @app.post(
     "/predict",
     tags=["Prediction"],
@@ -319,7 +320,7 @@ def predict(req: PredictionRequest):
     }
 
 
-
+# Retourne les dernières données de marché enrichies avec les indicateurs techniques calculés.
 @app.get(
     "/market-data",
     tags=["Market Data"],
@@ -386,7 +387,7 @@ def get_market_data(
         "data": df.to_dict(orient="records")
     }
 
-
+# Expose les métriques Prometheus pour le monitoring de l'API.
 @app.get(
     "/metrics",
     tags=["Metrics"]
