@@ -1,481 +1,755 @@
 # nov25_bde_opa
+## Objectifs
+
+- Développer un pipeline d'entraînement de modèle pour la prédiction de prises de position sur cryptomonnaies (`BUY / HOLD / SELL`)
+- Construire un dashboard temps réel de visualisation des cours, indicateurs techniques et prédictions
+
+---
+## Sommaire
+
+1. [Structure du repository](#1-structure-du-repository)
+2. [Architecture détaillée](#2-architecture-détaillée)
+   - 2.1 [Architecture globale](#21-architecture-globale)
+   - 2.2 [Pipeline d'entraînement du modèle](#22-pipeline-dentraînement-du-modèle)
+   - 2.3 [Pipeline de visualisation des cours et des prédictions](#23-pipeline-de-visualisation-des-cours-et-des-prédictions)
+   - 2.4 [Monitoring](#24-monitoring)
+3. [Démarrage de l'application](#3-démarrage-de-lapplication)
+
+# 1. Structure du repository
+
 ```bash
-NOV25_BDE_OPA/  
+NOV25_BDE_OPA/
 │
-├── .github/  
-│   └── workflows/  
-│       └── tests.yml  
+├── .github/workflows/              # CI
 │
-├── airflow/  
-│   └── dags/  
-│       └── pipeline_model_training.py
-│  
-├── api/
-│   ├── __init.py__
-│   ├── Dockerfile  
-│   ├── requirements.txt  
-│   ├── src/  
-│   │   ├── __init.py__.py  
-│   │   ├── inference.py  
-│   │   └── main.py  
-│   └── tests/
-│       └── test_market_data.psy  
+├── airflow/                        # Orchestration des pipelines batch
+│   └── dags/
 │
-├── common/   
-│   ├── config/  
-│   │   └── config.yaml  
-│   └── utils/  
-│       ├── backfill_parquet_to_mongo.py
-│       ├── check_s3_parquet_file.py
-│       ├── config.py
-│       ├── features.py
-│       └── horizon.py
-│  
-├── ingestion/  
-│   ├── historical/
-│   │   ├── Dockerfile
-│   │   ├── requirements.txt
-│   │   └── historical_ingestion.py
-│   └── streaming/
-│       ├── Dockerfile
-│       ├── requirements.txt
-│       └── streaming_ingestion.py
+├── api/                            # API FastAPI (inférence et market data)
 │
-├── ml/
-│   ├── model_training_comparison/
-│   │   ├── classication_training_BTCUSD_5m_H30m_dtc_rfc.ipynb
-│   │   └── classication_training_BTCUSD_5m_H30m_dtc_rfc.py
-│   └── training/
-│       ├── Dockerfile
-│       ├── requirements.txt
-│       └── train_model.py
+├── common/                         # Code partagé entre les différents services
+│   ├── config/                     # Fichiers de configuration
+│   └── utils/                      # Fonctions utilitaires communes
 │
+├── docs/                           # Doc
+│
+├── ingestion/                      # Ingestion des données
+│   ├── historical/                 # Ingestion batch (Bronze)
+│   └── streaming/                  # Ingestion temps réel
+│
+├── ml/                             # Choix et entraînement du modèle
+│   ├── model_training_comparison/  # Notebook de choix du modèle
+│   └── training/                   # Entraînement du modèle
+│
+├── mlflow/                         # Service MLflow
+│
+├── prometheus/                     # Configuration monitoring
+│
+├── spark/                          # Jobs Spark (Silver & Gold)
+│
+├── streamlit/                      # Dashboard de visualisation
+│
+├── docker-compose.yml              # Définition des services
+├── .env.template                   # Variables d’environnement
+└── README.md
+```
+
+
+---
+
+# 2. Architecture détaillée
+
+## 2.1 Architecture globale
+
+![Architecture globale du projet](docs/images/archi_globale.png)
+
+L’architecture est composée de **deux pipelines distincts** ainsi qu’une stack de monitoring :
+
+1. Un **pipeline d'entraînement (batch)** orchestré par Airflow  
+2. Un **pipeline de visualisation / inférence temps réel**  
+3. Une **stack de monitoring** transverse à l’ensemble de l’infrastructure  
+
+---
+
+# 2.2 Pipeline d'entraînement du modèle
+
+Ce pipeline (batch) est entièrement **orchestré par Airflow**.
+
+Il reconstruit le modèle à partir des données historiques en exécutant séquentiellement :
+
+1. Historical Ingestion (Bronze)
+2. Spark Silver Build (Features)
+3. Spark Gold Build (Target)
+4. Model Training
+
+---
+
+## Orchestration
+
+DAG :
+
+```bash
+airflow/
+└── dags/
+    └── pipeline_model_training.py
+```
+
+Airflow déclenche séquentiellement les conteneurs suivants :
+
+- `opa-historical-ingestion` (bronze)
+- `opa-spark-jobs` (silver)
+- `opa-spark-jobs` (gold)
+- `opa-ml-training`
+
+![DAG Airflow du pipeline d'entraînement du modèle](docs/images/pipeline_training_model.png)
+
+Chaque tâche correspond à l’exécution d’un conteneur via un `DockerOperator`.
+
+UI accessible via :
+
+```
+http://localhost:8080
+```
+
+---
+
+## Étapes détaillées
+
+### 1. Historical Ingestion — Bronze Layer
+
+**Rôle :**
+
+- Récupération des données historiques via l’API Binance
+- Stockage des données brutes sur S3 (Bronze layer)
+
+**Structure :**
+
+```bash
+ingestion/
+└── historical/
+    ├── Dockerfile
+    ├── requirements.txt
+    └── historical_ingestion.py
+```
+
+- Conteneur : `opa-historical-ingestion`
+- Script exécuté : `ingestion/historical/historical_ingestion.py`
+
+---
+
+### 2. Spark Silver Build — Feature Engineering
+
+**Rôle :**
+
+- Lecture des données Bronze
+- Calcul des indicateurs techniques
+- Ajout des features
+- Écriture en Silver (données + features)
+
+**Structure :**
+
+```bash
+spark/
+├── Dockerfile
+├── requirements.txt
+└── silver/
+    └── silver_build.py
+```
+
+- Conteneur : `opa-spark-jobs`
+- Script exécuté : `spark/silver/silver_build.py`
+
+---
+
+### 3. Spark Gold Build — Target Construction
+
+**Rôle :**
+
+- Lecture des données Silver
+- Construction de la cible (`BUY / HOLD / SELL`)
+- Écriture en Gold (données + features + target)
+
+**Structure :**
+
+```bash
+spark/
+└── gold/
+    └── gold_build.py
+```
+
+- Conteneur : `opa-spark-jobs`
+- Script exécuté : `spark/gold/gold_build.py`
+
+---
+
+### 4. Model Training
+
+**Rôle :**
+
+- Chargement du dataset Gold
+- Entraînement du modèle de classification
+- Logging des métriques dans MLflow
+- Stockage des artefacts sur S3
+
+**Structure :**
+
+```bash
+ml/
+└── training/
+    ├── Dockerfile
+    ├── requirements.txt
+    └── train_model.py
+```
+
+- Conteneur : `opa-ml-training`
+- Script exécuté : `ml/training/train_model.py`
+
+
+---
+
+### 5. mlflow
+
+**Rôle :**
+
+- Gère le cycle de vie des modèles
+- Logging des paramètres, hyperparamètres et métriques dans MLflow
+- Stockage des artefacts sur S3
+
+**Structure :**
+
+```bash
 ├── mlflow/
 │   ├── Dockerfile
 │   └── requirements.txt
-│
-├── prometheus/
-│   └── prometheus.yml
-│
-├── spark/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── silver/
-│   │   └── silver_build.py
-│   └── gold/
-│       └── gold_build.py
-│
-├── streamlit/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   └── src/
-│       └── app.py
-│
-├── README.md  
-├── docker-compose.yml  
-├── .dockerignore  
-├── .gitignore  
-└── .env.template
 ```
 
-A lancer à la racine du repo:
+- Conteneur : `opa-mlflow`
 
-pour builder l'api, mlflow et streaming ingestion en une commande:
+Accessible via :
+
+```
+http://localhost:5000/
+```
+
+---
+
+
+## 2.3 Pipeline de visualisation des cours et des prédictions
+
+Ce pipeline est dédié à l’exploitation du modèle en temps réel.
+Il est lancé via `docker-compose` et fonctionne en continu.
+
+Il permet :
+
+1. L’ingestion temps réel des données marché
+2. L’inférence via l’API
+3. La visualisation des cours, indicateurs et signaux BUY / HOLD / SELL
+
+---
+
+### Architecture du pipeline
+
+Flux simplifié :
+
+WebSocket → Streaming Ingestion → MongoDB Atlas → API FastAPI → Streamlit
+
+---
+
+### Étapes détaillées
+
+### 1. Streaming Ingestion
+
+**Rôle :**
+
+- Connexion WebSocket aux flux Binance
+- Récupération des données marché en temps réel dans MongoDB Atlas
+- Mise à disposition des données pour l’API
+
+**Structure :**
+
 ```bash
-docker compose build
+ingestion/
+└── streaming/
+    ├── Dockerfile
+    ├── requirements.txt
+    └── streaming_ingestion.py
 ```
-pour démarrer l'api, mlflow et streaming ingestion en même temps (et builder si les images n'ont pas été créées):
+
+- Conteneur : `streaming-ingestion`
+- Script exécuté : `ingestion/streaming/streaming_ingestion.py`
+
+Ce service tourne en continu.
+
+---
+
+### 2. API d’inférence — FastAPI
+
+**Rôle :**
+
+- Chargement du modèle entraîné
+- Exposition d’un endpoint REST
+- Génération des prédictions BUY / HOLD / SELL
+- Communication avec le dashboard
+
+**Structure :**
+
+```bash
+api/
+├── Dockerfile
+├── requirements.txt
+└── src/
+    ├── main.py
+    └── inference.py
+```
+
+- Conteneur : `api`
+- Point d’entrée : `api/src/main.py`
+
+L’API est accessible via :
+
+```
+http://localhost:8000/docs
+```
+
+---
+
+### 3. Dashboard — Streamlit
+
+**Rôle :**
+
+- Affichage des cours en temps réel
+- Visualisation des indicateurs techniques
+- Affichage des signaux BUY / HOLD / SELL
+- Interaction avec l’API d’inférence
+
+**Structure :**
+
+```bash
+streamlit/
+├── Dockerfile
+├── requirements.txt
+└── src/
+    └── app.py
+```
+
+- Conteneur : `streamlit`
+- Script exécuté : `streamlit/src/app.py`
+
+Accessible via :
+
+```
+http://localhost:8501
+```
+
+---
+
+## Services lancés via Docker Compose
+
+Les services suivants sont définis dans `docker-compose.yml` :
+
+- `api`
+- `streamlit`
+- `streaming-ingestion`
+- `mlflow`
+- `airflow`
+- `prometheus`
+- `grafana`
+- `cadvisor`
+
+Démarrage :
+
 ```bash
 docker compose up
 ```
 
-- api (dans docker-compose.yaml):
-```bash
-docker compose build api
+# 2.4 Monitoring
+
+La stack de monitoring permet d’assurer l’observabilité complète de l’infrastructure :
+
+- Supervision des conteneurs Docker avec cAdvisor
+- Collecte des métriques applicatives et des conteneurs avec Prometheus
+- Visualisation centralisée avec Grafana
+
+Elle repose sur :
+
+1. cAdvisor
+2. Prometheus
+3. Grafana
+
+---
+
+## Architecture du monitoring
+
+Flux simplifié :
+
+cAdvisor → Prometheus → Grafana
+
+---
+
+### 1. cAdvisor — Collecte des métriques Docker
+
+**Rôle :**
+
+- Collecte des métriques système des conteneurs Docker
+- CPU, mémoire, réseau, I/O
+- Exposition des métriques au format Prometheus
+
+**Service :**
+```
+cadvisor
 ```
 
-Il y a une dépendance entre le service api et mlflow, donc les 2 services démarreront si on lance:
-```bash
-docker compose up api
+**Conteneur :**
+```
+opa-cadvisor
 ```
 
-- historical_ingestion:
-```bash
-docker build -t opa-historical-ingestion:latest -f ingestion/historical/Dockerfile .
+**Image :**
 ```
-run sans paramètre:
-```bash
-docker run --rm --env-file .env opa-historical-ingestion:latest
-```
-run avec paramètres:
-```bash
-docker run --rm --env-file .env opa-historical-ingestion:latest --start-date 2025-01-01 --mode rebuild
+gcr.io/cadvisor/cadvisor:latest
 ```
 
-- streaming_ingestion (dans docker-compose.yml):
-
-```bash
-docker compose build streaming-ingestion
-docker compose up streaming-ingestion
+**Port exposé :**
+```
+http://localhost:8081
 ```
 
-- jobs spark:
+**Volumes montés :**
 
 ```bash
-docker build -t opa-spark-jobs:latest -f spark/Dockerfile .
-docker run --rm --env-file .env opa-spark-jobs:latest spark/silver/silver_build.py
-docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
+/:/rootfs:ro
+/var/run:/var/run:ro
+/sys:/sys:ro
+/var/lib/docker/:/var/lib/docker:ro
 ```
 
--ml/training :
+cAdvisor expose les métriques qui seront scrappées par Prometheus.
+
+---
+
+### 2. Prometheus — Collecte et stockage des métriques
+
+**Rôle :**
+
+- Scraping des métriques exposées par :
+  - cAdvisor
+  - API
+  - autres services configurés
+- Stockage des séries temporelles
+- Fourniture des données à Grafana
+
+**Service :**
+```
+prometheus
+```
+
+**Conteneur :**
+```
+opa-prometheus
+```
+
+**Image :**
+```
+prom/prometheus:latest
+```
+
+**Configuration :**
 
 ```bash
-docker build -t opa-ml-training:latest -f ml/training/Dockerfile .
-docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_opa_default opa-ml-training:latest
+prometheus/
+└── prometheus.yml
 ```
 
-mlflow:
-
-```bash
-docker compose build mlflow
-docker compose up mlflow
+**Volume persistant :**
+```
+prometheus_data
 ```
 
-## Résumé:
-
-- ### BUILD:
-```bash
-docker compose build
-docker build -t opa-historical-ingestion:latest -f ingestion/historical/Dockerfile .
-docker build -t opa-spark-jobs:latest -f spark/Dockerfile .
-docker build -t opa-ml-training:latest -f ml/training/Dockerfile .
+**Port exposé :**
+```
+http://localhost:9090
 ```
 
-- ### RUN:
+Prometheus dépend de :
+
+- `cadvisor`
+- `api`
+
+---
+
+### 3. Grafana — Visualisation des métriques
+
+**Rôle :**
+
+- Connexion à Prometheus comme source de données
+- Création de dashboards
+- Visualisation des métriques système et applicatives
+
+**Service :**
+```
+grafana
+```
+
+**Conteneur :**
+```
+opa-grafana
+```
+
+**Image :**
+```
+grafana/grafana:latest
+```
+
+**Volume persistant :**
+```
+grafana_data
+```
+
+**Port exposé :**
+```
+http://localhost:3000
+```
+
+Grafana dépend de :
+
+- `prometheus`
+
+---
+
+### Résumé de la stack
+
+Docker containers  
+→ cAdvisor (collecte métriques système)  
+→ Prometheus (stockage & scraping)  
+→ Grafana (visualisation dashboards)  
+
+Cette stack permet de superviser :
+
+- Les performances des conteneurs
+- La consommation CPU / mémoire
+- La stabilité des services
+- L’état général de l’infrastructure
+
+---
+
+### Services liés au monitoring dans docker-compose.yml
+
+```yaml
+prometheus:
+grafana:
+cadvisor:
+```
+
+Démarrage :
+
 ```bash
 docker compose up
-docker run --rm --env-file .env opa-historical-ingestion:latest
-docker run --rm --env-file .env opa-spark-jobs:latest spark/silver/silver_build.py
-docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
-docker run --rm --env-file .env -e GIT_PYTHON_REFRESH=quiet --network nov25_bde_opa_default opa-ml-training:latest
-```
-
-## URL utilisées dans le projet
-
-API:        http://localhost:8000/docs  
-Streamlit:  http://localhost:8501/  
-MLflow:     http://localhost:5000/
-Airflow:    http://localhost:8080/
-Prometheus: http://localhost:9090/
-Grafana:    http://localhost:3000/
-cAdvisor:   http://localhost:8081/
-
-## Variables d'environnement (.env)
-
-Créez un fichier '.env' à la racine du projet NOV25_BDE_OPA qui contiendra tous les secrets personnels utilisés dans le projet.
-Ce fichier est déjà dans le gitignore, il sera automatiquement ignoré par Git.
-Utilisez le fichier .env.template à la racine du projet pour créer votre fichier .env.
-
-
-```env
-# =========================
-# AWS / S3
-# =========================
-
-AWS_ACCESS_KEY_ID=XXXXXXXX
-AWS_SECRET_ACCESS_KEY=XXXXXXXX
-AWS_REGION=XXXXXXXX
-S3_BUCKET_NAME=XXXXXXXX
-
-# ============================
-# MongoDB Atlas
-# ============================
-
-MONGODB_URI=mongodb+srv://XXXXXXXX
-MONGODB_DB=XXXXXXXX
-
-# ============================
-# API KEY
-# ============================
-
-API_KEY=my-super-secret-key
 ```
 
 
-POUR créer un utilisateur (login:admin, password:admin) afin de se connecter à l'UI d'Airflow:
 
-$ docker exec -it opa-airflow-webserver airflow users create \
+# 3. Démarrage de l'application
+
+## 1. Configuration des variables d’environnement
+
+Copier le fichier `.env.template` :
+
+```bash
+cp .env.template .env
+```
+
+Compléter ensuite les variables nécessaires dans le fichier `.env`.
+
+---
+
+## 2. Prérequis AWS (S3)
+
+Le projet nécessite :
+
+- Un bucket S3 existant
+- Une `AWS_ACCESS_KEY_ID`
+- Une `AWS_SECRET_ACCESS_KEY`
+- La région AWS correspondante
+
+Dans le fichier `.env`, renseigner :
+
+- Le nom du bucket S3
+- Les identifiants AWS
+
+Le bucket S3 est utilisé pour :
+
+- Stockage Bronze / Silver / Gold
+- Artefacts MLflow
+- Modèles entraînés
+
+---
+
+## 3. Prérequis MongoDB Atlas
+
+Le pipeline de visualisation utilise MongoDB Atlas.
+
+Étapes :
+
+1. Créer un cluster MongoDB Atlas
+2. Créer une base de données et renseigner là dans le .env
+3. Renseigner l’URI dans le fichier `.env`
+4. Créer la collection suivante :
+
+```
+klines
+```
+
+Cette collection stocke les bougies temps réel (candlesticks).
+
+Dans le fichier `.env`, renseigner :
+
+- `MONGODB_URI`
+- `MONGODB_DB`
+
+---
+
+## 4. Build des images Docker
+
+### Build principal (services docker-compose)
+
+```bash
+docker compose build
+```
+
+---
+
+### Build des images batch (utilisées par Airflow)
+
+```bash
+docker build -t opa-historical-ingestion:latest -f ingestion/historical/Dockerfile .
+docker build -t opa-spark-jobs:latest -f spark/Dockerfile .
+docker build -t opa-ml-training:latest -f ml/training/Dockerfile .
+```
+
+Ces images sont exécutées par Airflow via des `DockerOperator`.
+
+---
+
+## 5. Lancement global de l’infrastructure
+
+```bash
+docker compose up
+```
+
+Cela démarre :
+
+- Airflow (webserver + scheduler)
+- Streaming ingestion
+- API
+- Streamlit
+- MLflow
+- Prometheus
+- Grafana
+- cAdvisor
+
+Airflow orchestre ensuite automatiquement le pipeline d’entraînement.
+
+---
+
+## Initialisation d’Airflow (création d’un utilisateur)
+
+Après le premier démarrage, il est nécessaire de créer un utilisateur Airflow.
+
+Exécuter la commande suivante :
+
+```bash
+docker exec -it opa-airflow-webserver airflow users create \
   --username admin \
   --firstname Admin \
   --lastname User \
   --role Admin \
   --email admin@opa.local \
   --password admin
+```
 
--------------------OLD README version
+L’interface Airflow est ensuite accessible via :
 
-# Prérequis
+```
+http://localhost:8080
+```
 
-## Python
+Identifiants :
 
-- Python ≥ 3.13
-- `pip` installé
+- Username : `admin`
+- Password : `admin`
 
 ---
 
-## Création d’un environnement virtuel
+### Accès à Grafana
 
-Dans le répertoire parent de la racine du projet :
+Interface disponible via :
 
-```bash
-python -m venv opa-env
 ```
-Activez cet environnement :
-
-Sur Windows :
-```bash
-opa-env\Scripts\activate
+http://localhost:3000
 ```
 
-Installez les packages Python :
-```bash
-pip install -r requirements.txt
+Identifiants par défaut :
+
+- Username : `admin`
+- Password : `admin`
+
+Lors de la première connexion, Grafana demandera de modifier le mot de passe.
+
+```
+http://prometheus:9090
 ```
 
-## AWS
+## 6. Exécution manuelle des batchs (hors Airflow)
 
-- S3 : Créez un bucket S3 sur AWS
-- IAM : Créez les clés d'accès pour votre utilisateur afin d'accéder au bucket via le script Python
+Les batchs sont normalement déclenchés par Airflow.
 
-## Variables d'environnement (.env)
-
-Créez un fichier '.env' à la racine du projet NOV25_BDE_OPA qui contiendra tous les secrets personnels utilisés dans le projet.
-Ce fichier est déjà dans le gitignore, il sera automatiquement ignoré par Git.
-
-```env
-AWS_ACCESS_KEY_ID=XXXXXXXX
-AWS_SECRET_ACCESS_KEY=XXXXXXXX
-AWS_REGION=XXXXXXXX (ex: eu-west-1)
-S3_BUCKET_NAME=XXXXXXXXXX
-```
-
-# Ingestion des données historiques (Binance → S3)
-
-## Objectif
-
-Ce module permet de **récupérer les données historiques de cryptomonnaies** depuis l’API REST de Binance et de les stocker sur **Amazon S3** au format **Parquet**, sous forme de **fichiers annuels**.
-
-Ces données constituent le **bronze layer** du projet OPA et serviront ensuite pour :
-- des traitements batch avec Spark
-- l’entraînement de modèles de Machine Learning
-- des mises à jour incrémentales régulières
+Il est cependant possible de les exécuter manuellement :
 
 ---
 
-## Architecture (historique)
-```
-Binance REST API
-↓
-Python (async / httpx)
-↓
-Parquet (fichiers annuels)
-↓
-Amazon S3 (bronze layer)
+### Historical Ingestion
+
+```bash
+docker run --rm --env-file .env opa-historical-ingestion:latest
 ```
 
 ---
 
-## Structure du dossier
-```
-NOV25_BDE_OPA/
-├── README.md
-├── .env
-├── requirements.txt
-└── ingestion/
-    ├── config.yaml
-    └── historical/
-        └── check_s3_parquet_file.py
-        └── historical_ingestion.py
-```
+### Spark Silver
 
-Les données sont stockées sur S3 avec la structure suivante :
-
-bucket_name/bronze/symbol=BTCUSDT/interval=1m/year=2026/data.parquet
-
-
----
-
-## Fichier de config (config.yaml)
-```
-binance
-└── base_url : endpoint REST Binance pour les bougies
-└── max_limit : nombre max de bougies par requête (limite Binance = 1000)
-└── timeout_seconds : timeout HTTP
-
-symbols : liste des paires de cryptomonnaies à ingérer
-
-intervals : liste des intervalles de bougies
-
-historical
-└── default_start_date : date de départ par défaut de récupération des données historiques. Elle peut être surchargée par le paramètre '--start_date YYYY-MM-DD' de la commande d'ingestion
-
-s3
-└──template de clé S3 pour le stockage des fichiers Parquet
+```bash
+docker run --rm --env-file .env opa-spark-jobs:latest spark/silver/silver_build.py
 ```
 
 ---
 
-## Exécution du script
-
-### Dates de récupération des données
-
-La date de début (start-date) de récupération des données historiques utilisée par défaut est celle du fichier de config.
-Elle peut être surchargée par le paramètre '--start_date YYYY-MM-DD' lors du lancement de la commande d'ingestion.
-La date de fin de récupération des données est la date courante au moment ou le script est lancé.
-
-### Mode de récupération (mode)
-
-Il existe 2 modes de lancement du script :
-
-└── incremental : mode par défaut, mise à jour incrémentale depuis la dernière bougie existante.
-  Le mode incrémental permet également de récupérer des données plus anciennes si certains fichiers Parquet n’existent pas entre la start-date et la date courante. 
-  Par exemple, on lance une première récupération avec une start-date = 2023-01-01. Si on lance une deuxième récupération en modifiant la start-date au 2021-01-01, le mode incrémental récupèrera les données de 2021 et 2022 ainsi que la mise à jour incrémentale depuis la dernière bougie existante.
-
-└── rebuild : récupération des données historiques depuis la start-date en écrasant les données existantes. 
-  Si des données à des dates antérieures que la date de début de récupération du mode rebuild existent, elles sont conservées.
-
-Le mode incremental est celui utilisé par défaut dans la commande de lancement si rien n'est précisé.
-Il peut être surchargé par le paramètre '--mode rebuild' lors du lancement de la commande d'ingestion.
-
-### Lancement du script
-```bash
-python historical_ingestion.py
-```
-- mode : incremental
-- start-date : celle du fichier de config
+### Spark Gold
 
 ```bash
-python historical_ingestion.py --start-date 2022-01-01
+docker run --rm --env-file .env opa-spark-jobs:latest spark/gold/gold_build.py
 ```
-- mode : incremental
-- start-date : 2022-01-01
-
-backfill automatique des années manquantes
-mise à jour incrémentale depuis la dernière bougie existante
-
-```bash
-python historical_ingestion.py  --mode rebuild
-```
-- mode : rebuild
-- start-date : celle du fichier de config
-
-```bash
-python historical_ingestion.py  --mode rebuild --start-date 2024-01-01
-```
-- mode : rebuild
-- start-date : 2024-01-01
-
-reconstruit toutes les données à partir de 2024 en écrasant les fichiers existants sur cette période
-les années antérieures restent inchangées
-
-### Gestion du dossier temporaire (`tmp`)
-
-Lors de l’ingestion, le script crée un dossier temporaire `tmp/` dans le dossier :
-
-ingestion/historical/tmp/
-
-Ce dossier est utilisé pour :
-- stocker temporairement les fichiers Parquet générés localement
-- uploader ces fichiers vers Amazon S3
-- supprimer les fichiers locaux une fois l’upload terminé
-
-Le dossier `tmp/` :
-- est créé automatiquement si nécessaire
-- est nettoyé au fur et à mesure de l’exécution
-- ne contient aucune donnée persistante
-
-### Logs
-
-Le script affiche notamment :
-
-[PIPELINE START] / [PIPELINE END]
-
-[CONFIG] mode=... | start_date=...
-
-[START] symbol - interval
-
-[BACKFILLED] → création d’une année manquante
-
-[UPDATED] → mise à jour incrémentale
-
-[NO UPDATE] → aucune nouvelle donnée
-
-Les timestamps sont stockés en UTC.
-
-### Vérification du contenu des fichiers Parquet (debug local)
-
-Le script utilitaire `check_s3_parquet_file.py` est disponible afin d' **inspecter le contenu des fichiers Parquet stockés sur S3**.
-
-Le principe est le suivant :
-1. Télécharger manuellement un fichier Parquet depuis S3 en local
-2. Modifier le chemin du fichier en local dans le script : PARQUET_PATH 
-3. Exécuter le script pour afficher les informations principales du fichier
-
-Le script permet de :
-- afficher la structure du DataFrame (`df.info()`)
-- visualiser les premières et dernières lignes
-- vérifier la plage temporelle (`open_time`)
-- vérifier le nombre total de bougies
 
 ---
 
-# Tests d'entraînement de modèles de ML
+### Model Training
 
-## Objectif
-
-Des tests d'entraînement de différents modèles de régression ont été réalisés afin de sélectionner le modèle de prédiction le plus performant à utiliser.
+```bash
+docker run --rm --env-file .env \
+  -e GIT_PYTHON_REFRESH=quiet \
+  --network opa-network \
+  opa-ml-training:latest
+```
 
 ---
 
-## Structure du dossier
+# Interfaces accessibles
 
-```
-NOV25_BDE_OPA/
-├── README.md
-├── .env
-├── requirements.txt
-└── ml/
-    └── test_model_training/
-```
-
-Le répertoire **ml/test_model_training** a été créé pour stocker les notebooks d'entraînement de modèles de Machine Learning.
-
----
-
-## Lancement d'un notebook
-
-- Activer votre environnement virtuel
-- Mettre à jour les dépendances Python avec la commande :
-```bash
-pip install -r requirements.txt
-```
-- Lancer dans un terminal la commande suivante et Jupyter notebook doit se lancer dans le navigateur :
-```bash
-jupyter notebook
-```
-
-## Lancement de MLflow
-
-1. Ouvrez un terminal et activer votre environnement virtuel
-2. Mettre à jour les dépendances Python avec la commande :
-```bash
-pip install -r requirements.txt
-```
-3. Générer les runs MLflow<br>
-Lancer le notebook d'entrainement des modèles. Celui-ci exécute les expériences MLflow et génère les fichiers nécessaires (dossier mlruns/) pour la visualisation.
-4. Lancer l'interface MLflow<br>
-Important : se placer dans le dossier parent du dossier 'mlruns' et lancer la commande suivante :
-```bash
-mlflow ui
-```
-5. Une fois la commande lancée, l’URL d’accès à l’interface MLflow est affichée dans le terminal.
+| Service     | URL                         |
+|-------------|----------------------------|
+| Airflow     | http://localhost:8080      |
+| MLflow      | http://localhost:5000      |
+| API         | http://localhost:8000/docs |
+| Streamlit   | http://localhost:8501      |
+| Prometheus  | http://localhost:9090      |
+| Grafana     | http://localhost:3000      |
+| cAdvisor    | http://localhost:8081      |
